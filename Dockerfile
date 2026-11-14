@@ -35,7 +35,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
     ./cmd/vocat
 
 # ---- Stage 3: minimal runtime ----
-FROM kmyuhkyuk/vocat-base-alpine
+FROM kmyuhkyuk/vocat-base-alpine:latest
 
 RUN mkdir -p /opt/vocat/bin /opt/vocat/data && \
     chown -R vocat:vocat /opt/vocat
