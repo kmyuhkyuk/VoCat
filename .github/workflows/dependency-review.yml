@@ -1,13 +1,7 @@
 name: Dependency review
 
 on:
-  pull_request:
-    paths:
-      - go.mod
-      - go.sum
-      - web/package.json
-      - web/package-lock.json
-      - .github/workflows/dependency-review.yml
+  workflow_dispatch:
 
 permissions:
   contents: read

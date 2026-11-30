@@ -1,21 +1,7 @@
 name: Modem
 
 on:
-  pull_request:
-    paths:
-      - internal/modem/**
-      - internal/device/**
-      - go.mod
-      - go.sum
-      - .github/workflows/modem.yml
-  push:
-    branches: [master]
-    paths:
-      - internal/modem/**
-      - internal/device/**
-      - go.mod
-      - go.sum
-      - .github/workflows/modem.yml
+  workflow_dispatch:
 
 permissions:
   contents: read

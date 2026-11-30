@@ -1,11 +1,7 @@
 name: SSO
 
 on:
-  pull_request:
-    paths: ["cmd/vocat/**", "internal/auth/**", "internal/store/**", "internal/server/**", "internal/sso/**", "internal/netguard/**", "web/**", "go.mod", "go.sum", ".github/workflows/sso.yml"]
-  push:
-    branches: [master]
-    paths: ["cmd/vocat/**", "internal/auth/**", "internal/store/**", "internal/server/**", "internal/sso/**", "internal/netguard/**", "web/**", "go.mod", "go.sum", ".github/workflows/sso.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read

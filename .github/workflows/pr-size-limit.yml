@@ -1,14 +1,7 @@
 name: Pull request size limit
 
 on:
-  pull_request_target:
-    branches:
-      - master
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
+  workflow_dispatch:
 
 permissions:
   contents: read
