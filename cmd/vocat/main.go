@@ -735,6 +735,7 @@ func run(logger *slog.Logger, logs *loghub.Hub) error {
 	case err := <-serverError:
 		cancelDeviceStartup()
 		_ = protocolMux.Close()
+		handler.StopQQBotBinding()
 		return err
 	case <-signalContext.Done():
 		// Stop delayed OpenStick 410 startup work before the deferred VoWiFi
@@ -761,9 +762,12 @@ func run(logger *slog.Logger, logs *loghub.Hub) error {
 		if err := <-shutdownErrors; err != nil {
 			_ = plainServer.Close()
 			_ = tlsServer.Close()
+			handler.StopQQBotBinding()
 			return fmt.Errorf("graceful HTTP shutdown: %w", err)
 		}
 	}
+	// QQ 机器人绑定在请求结束后仍在后台运行：在数据库关闭前停止并等待。
+	handler.StopQQBotBinding()
 	return nil
 }
 
@@ -1007,6 +1011,13 @@ func configureVoWiFiRuntime(
 	if err != nil {
 		return nil, err
 	}
+	pcscAdapter.SetIMEIResolver(func(ctx context.Context, deviceID string) string {
+		config, resolveErr := database.Device(ctx, strings.TrimSpace(deviceID))
+		if resolveErr != nil {
+			return ""
+		}
+		return strings.TrimSpace(config.ModemIMEI)
+	})
 	projector := integration.StateProjector{
 		Store:   database,
 		Devices: mapper,
@@ -1226,20 +1237,22 @@ func newVoWiFiOrchestrator(
 	// the cellular data APN cached on the device or card policy.
 	apn := vowifisettings.IMSAPN(ctx, database)
 	vowifiLogger := logger.With("category", "vowifi", "device_id", deviceConfig.ID)
+	mtuCompatibility := func(ctx context.Context) bool {
+		return vowifisettings.MTUCompatibility(ctx, database)
+	}
 	tunnelProvider, err := ike.NewProvider(ike.Config{
 		APN: apn, Logger: vowifiLogger, AutoProposalFallback: true,
+		MTUCompatibility: mtuCompatibility,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("device %q IKE provider: %w", deviceConfig.ID, err)
 	}
 	imsProvider, err := ims.NewProvider(adapter, ims.Config{
-		MTUCompatibility: func(ctx context.Context) bool {
-			return vowifisettings.MTUCompatibility(ctx, database)
-		},
 		Logger: vowifiLogger,
 		// Carrier-specific transport and SMSC defaults live in the shared data
 		// profile. Prefer network-provided P-CSCF hints, then safely try the
-		// alternate transport only if no SIP response was observed.
+		// alternate transport when the peer does not respond or the REGISTER
+		// exceeds the UDP budget in MTU compatibility mode.
 		Transport:             "tcp",
 		AutoTransportFallback: true,
 		OnIncomingCall:        onIncomingCall,
@@ -1726,7 +1739,10 @@ func (r *cardPolicyReconciler) reconcileDevice(ctx context.Context, configuredID
 		// do not reconnect against the missing SIM or interrupt owned recovery.
 		if errors.Is(err, device.ErrNotFound) && !r.wifi.InMaintenance(configuredID) {
 			if state, stateErr := r.wifi.State(configuredID); stateErr == nil && (state.Enabled || state.Active) {
-				_, _ = r.wifi.RequestEnabled(configuredID, false)
+				if _, disableErr := r.wifi.RequestEnabled(configuredID, false); disableErr == nil {
+					r.logger.Warn("VoWiFi stop requested because the physical device could not be resolved",
+						"device_id", configuredID, "reason", err)
+				}
 			}
 			r.observedCards[configuredID] = "missing"
 		}
@@ -1752,6 +1768,22 @@ func (r *cardPolicyReconciler) reconcileDevice(ctx context.Context, configuredID
 	currentPhysicalID, err := integration.ResolvePhysicalID(ctx, r.database, r.devices, configuredID)
 	if err != nil || currentPhysicalID != physicalID {
 		return
+	}
+	if config.DeviceType == store.DeviceTypeUSBSIMReader && entry.Candidate.HardwareKind == pcsc.HardwareKind &&
+		entry.Candidate.DiscoveryIssue == "" && strings.TrimSpace(config.ControlDevice) != "" &&
+		strings.TrimSpace(config.ControlDevice) == strings.TrimSpace(entry.Candidate.ReaderName) {
+		path := strings.TrimSpace(entry.Candidate.USBPath)
+		if path != "" && !strings.HasPrefix(path, "pcsc:") && path != config.USBPath {
+			updated, err := r.database.RefreshPCSCUSBPath(ctx, config, path)
+			if err != nil {
+				r.logger.Warn("reconcile card policy: refresh PC/SC USB path", "device_id", config.ID, "error", err)
+				return
+			}
+			if !updated {
+				return
+			}
+			config.USBPath = path
+		}
 	}
 	hotSwappableSIM := config.DeviceType == store.DeviceTypeUSBSIMReader || config.DeviceType == store.DeviceTypeWiFi410
 	if entry.Snapshot == nil || !entry.Snapshot.Responsive || !entry.Snapshot.SIMReady || strings.TrimSpace(entry.Snapshot.ICCID) == "" {
